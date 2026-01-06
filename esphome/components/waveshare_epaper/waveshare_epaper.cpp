@@ -976,6 +976,190 @@ void WaveshareEPaper2P7InV2::dump_config() {
 }
 
 // ========================================================
+//                          1.54inch_e-paper_b
+// ========================================================
+// Datasheet:
+//  - https://files.waveshare.com/upload/9/9e/1.54inch-e-paper-b-specification.pdf
+//  - https://www.waveshare.com/wiki/1.54inch_e-Paper_Module_(B)_Manual
+
+static const uint8_t lut_vcom0[] = {0x0E, 0x14, 0x01, 0x0A, 0x06, 0x04, 0x0A, 0x0A,
+                                    0x0F, 0x03, 0x03, 0x0C, 0x06, 0x0A, 0x00};
+
+static const uint8_t lut_w[] = {0x0E, 0x14, 0x01, 0x0A, 0x46, 0x04, 0x8A, 0x4A,
+                                0x0F, 0x83, 0x43, 0x0C, 0x86, 0x0A, 0x04};
+
+static const uint8_t lut_b[] = {0x0E, 0x14, 0x01, 0x8A, 0x06, 0x04, 0x8A, 0x4A,
+                                0x0F, 0x83, 0x43, 0x0C, 0x06, 0x4A, 0x04};
+
+static const uint8_t lut_vcom1[] = {0x03, 0x1D, 0x01, 0x01, 0x08, 0x23, 0x37, 0x37,
+                                    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t lut_red0[] = {0x83, 0x5D, 0x01, 0x81, 0x48, 0x23, 0x77, 0x77,
+                                   0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t lut_red1[] = {0x03, 0x1D, 0x01, 0x01, 0x08, 0x23, 0x37, 0x37,
+                                   0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+void WaveshareEPaper1P54InB::initialize() {
+  ESP_LOGD(TAG, " Initialising");
+  this->reset_();
+
+  // Power Setting
+  this->command(0x01);
+  this->data(0x07);
+  this->data(0x00);
+  this->data(0x08);
+  this->data(0x00);
+
+  // Booster soft start
+  this->command(0x06);
+  this->data(0x07);
+  this->data(0x07);
+  this->data(0x07);
+
+  // Power on
+  this->command(0x04);
+
+  this->wait_until_idle_();
+
+  // Panel setting
+  this->command(0x00);
+  this->data(0xcf);
+
+  // VCOM and Data Interval Setting
+  this->command(0x50);
+  this->data(0x17);  // Set border to "Floating"
+
+  // PLL Control
+  this->command(0x30);
+  this->data(0x39);
+
+  // Resolution Setting
+  this->command(0x61);
+  this->data(0xC8);
+  this->data(0x00);
+  this->data(0xC8);
+
+  // VCOM-DC Setting
+  this->command(0x82);
+  this->data(0x0E);
+
+  // Send LUTs
+
+  // VCOM LUT
+  this->command(0x20);
+  for (uint8_t i : lut_vcom0) {
+    this->data(i);
+  }
+  // White LUT
+  this->command(0x21);
+  for (uint8_t i : lut_w) {
+    this->data(i);
+  }
+  // Black LUT
+  this->command(0x22);
+  for (uint8_t i : lut_b) {
+    this->data(i);
+  }
+  // Red VCOM LUT
+  this->command(0x25);
+  for (uint8_t i : lut_vcom1) {
+    this->data(i);
+  }
+  // RED0 LUT
+  this->command(0x26);
+  for (uint8_t i : lut_red0) {
+    this->data(i);
+  }
+  // RED1 LUT
+  this->command(0x27);
+  for (uint8_t i : lut_red1) {
+    this->data(i);
+  }
+
+  delay(2);
+}
+
+void HOT WaveshareEPaper1P54InB::display() {
+  ESP_LOGD(TAG, " Start display");
+  this->initialize();
+
+  uint32_t buf_len_half = this->get_buffer_length_() >> 1;
+
+  ESP_LOGD(TAG, " Send display");
+
+  // Start transmitting B/W
+  this->command(0x10);
+  for (uint32_t i = 0; i < buf_len_half; i++) {
+    uint8_t pixels = this->buffer_[i];
+
+    uint8_t temp = 0x00;
+    for (int bit = 0; bit < 4; bit++) {
+      if ((this->buffer_[i] & (0x80 >> bit)) != 0) {
+        temp |= 0xC0 >> (bit * 2);
+      }
+    }
+    this->data(~temp);
+
+    temp = 0x00;
+    for (int bit = 4; bit < 8; bit++) {
+      if ((this->buffer_[i] & (0x80 >> bit)) != 0) {
+        temp |= 0xC0 >> ((bit - 4) * 2);
+      }
+    }
+    this->data(~temp);
+  }
+
+  // Start transmitting Red
+  this->command(0x13);
+  for (uint32_t i = 0; i < buf_len_half; i++) {
+    this->data(~this->buffer_[i + buf_len_half]);
+  }
+
+  ESP_LOGD(TAG, " Refresh");
+  // Refresh display
+  this->command(0x12);
+  this->wait_until_idle_();
+
+  this->deep_sleep();
+}
+
+void WaveshareEPaper1P54InB::deep_sleep() {
+  ESP_LOGD(TAG, " Sleeping");
+
+  // VCOM and Data Interval Setting
+  this->command(0x50);
+  this->data(0x17);
+
+  // VCOM-DC Setting
+  this->command(0x82);  // To solve Vcom drop
+  this->data(0x00);
+
+  // Power setting
+  this->command(0x01);
+  this->data(0x02);
+  this->data(0x00);
+  this->data(0x00);
+  this->data(0x00);
+
+  this->wait_until_idle_();
+
+  // Power off
+  this->command(0x02);
+}
+
+int WaveshareEPaper1P54InB::get_height_internal() { return 200; }
+int WaveshareEPaper1P54InB::get_width_internal() { return 200; }
+void WaveshareEPaper1P54InB::dump_config() {
+  LOG_DISPLAY("", "Waveshare E-Paper", this);
+  ESP_LOGCONFIG(TAG, "  Model: 1.54in B");
+  LOG_PIN("  Reset Pin: ", this->reset_pin_);
+  LOG_PIN("  DC Pin: ", this->dc_pin_);
+  LOG_PIN("  Busy Pin: ", this->busy_pin_);
+  LOG_UPDATE_INTERVAL(this);
+}
+
+// ========================================================
 //                          1.54inch_v2_e-paper_b
 // ========================================================
 // Datasheet:
